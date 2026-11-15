@@ -69,7 +69,7 @@ const currentstory = stories[cureentindex]
 
 useEffect(() => {
 
-  if (!stimg || !currentstoryy) {
+  if (!stimg || !currentstory) {
     return
   }
 
