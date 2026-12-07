@@ -1,6 +1,6 @@
-package config;
+package com.homie.backend.config;
 
-import security.JwtAuthenticationFilter;
+import com.homie.backend.security.JwtAuthenticationFilter;
 
 import lombok.RequiredArgsConstructor;
 
@@ -36,8 +36,17 @@ public class SecurityConfig {
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)
                 )
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint((request, response, exception) -> {
+                    response.setStatus(401);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"message\":\"Authentication required\"}");
+                }))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers("/api/reports").authenticated()
+                        .requestMatchers("/api/admin/auth/login").permitAll()
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/payment/webhook").permitAll()
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(

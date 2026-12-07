@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import './admin.css'
 import './admin-dialog.css'
 
-const API = 'http://localhost:8080'
+const API = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080').replace(/\/+$/, '')
 async function adminRequest(path, { token, ...options } = {}) {
   const response = await fetch(`${API}${path}`, {
     ...options,
