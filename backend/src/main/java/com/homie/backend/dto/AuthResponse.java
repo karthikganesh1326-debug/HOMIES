@@ -1,5 +1,5 @@
 
-package dto;
+package com.homie.backend.dto;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
