@@ -1,3 +1,4 @@
+
 package com.homie.backend.config;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -13,23 +14,32 @@ import java.util.List;
 @Configuration
 public class CorsConfig {
 
-    @Value("${HOMIE_CORS_ALLOWED_ORIGINS:http://localhost:5173}")
+    @Value("${HOMIE_CORS_ALLOWED_ORIGINS:http://localhost:5173,https://incandescent-mandazi-9c96ee.netlify.app}")
     private String allowedOrigins;
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+
         CorsConfiguration config = new CorsConfiguration();
+
         List<String> origins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
                 .toList();
+
         config.setAllowedOrigins(origins);
-        config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
+        config.setAllowedMethods(List.of(
+                "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"
+        ));
         config.setAllowedHeaders(List.of("*"));
         config.setAllowCredentials(true);
+        config.setExposedHeaders(List.of("Authorization"));
 
-        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        UrlBasedCorsConfigurationSource source =
+                new UrlBasedCorsConfigurationSource();
+
         source.registerCorsConfiguration("/**", config);
+
         return source;
     }
 }
