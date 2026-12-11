@@ -16,12 +16,16 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
@@ -44,59 +48,68 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String token = authHeader.substring(7);
 
+        final String email;
+        final int tokenVersion;
         try {
-            String email = jwtService.extractEmail(token);
-            int tokenVersion = jwtService.extractTokenVersion(token);
-
-            if (SecurityContextHolder.getContext().getAuthentication() == null) {
-
-                User user = userRepository.findByEmail(email).orElse(null);
-
-                if (user != null) {
-                    if ("SUSPENDED".equals(user.getAccountStatus())) {
-                        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                        response.setContentType("application/json");
-                        response.getWriter().write("{\"code\":\"ACCOUNT_SUSPENDED\",\"message\":\"Your HOMIE account has been suspended\",\"reason\":" +
-                                json(user.getSuspensionReason() == null ? "" : user.getSuspensionReason()) +
-                                ",\"supportEmail\":" + json(supportEmail) + "}");
-                        return;
-                    }
-
-                    if (user.getTokenVersion() != tokenVersion) {
-                        SecurityContextHolder.clearContext();
-                        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-                        response.setContentType("application/json");
-                        response.getWriter().write("{\"message\":\"Invalid or expired token\"}");
-                        return;
-                    }
-
-                    UserDetails userDetails = org.springframework.security.core.userdetails.User
-                            .withUsername(user.getEmail())
-                            .password(user.getPassword())
-                            .authorities("ROLE_" + (user.getRole() == null ? "USER" : user.getRole()))
-                            .build();
-
-                    UsernamePasswordAuthenticationToken authentication =
-                            new UsernamePasswordAuthenticationToken(
-                                    userDetails,
-                                    null,
-                                    userDetails.getAuthorities()
-                            );
-
-                    SecurityContextHolder.getContext()
-                            .setAuthentication(authentication);
-                }
+            String subject = jwtService.extractEmail(token);
+            if (subject == null || subject.isBlank()) {
+                throw new IllegalArgumentException("JWT subject is missing");
             }
-
+            email = subject.trim();
+            tokenVersion = jwtService.extractTokenVersion(token);
         } catch (Exception exception) {
+            LOGGER.warn("JWT validation failed for {} {} ({})", request.getMethod(), request.getRequestURI(), exception.getClass().getSimpleName());
             SecurityContextHolder.clearContext();
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.setContentType("application/json");
-            response.getWriter().write("{\"message\":\"Invalid or expired token\"}");
+            writeUnauthorized(response, "Invalid or expired token");
             return;
         }
 
+        if (SecurityContextHolder.getContext().getAuthentication() == null) {
+            // Keep database failures outside the JWT parsing catch. A transient
+            // repository error must not be converted into a 401 that signs the
+            // user out in the frontend.
+            User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
+            if (user == null) {
+                LOGGER.warn("JWT subject has no matching user for {} {}", request.getMethod(), request.getRequestURI());
+                SecurityContextHolder.clearContext();
+                writeUnauthorized(response, "Invalid or expired token");
+                return;
+            }
+
+            if ("SUSPENDED".equals(user.getAccountStatus())) {
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                response.setContentType("application/json");
+                response.getWriter().write("{\"code\":\"ACCOUNT_SUSPENDED\",\"message\":\"Your HOMIE account has been suspended\",\"reason\":" +
+                        json(user.getSuspensionReason() == null ? "" : user.getSuspensionReason()) +
+                        ",\"supportEmail\":" + json(supportEmail) + "}");
+                return;
+            }
+
+            if (user.getTokenVersion() != tokenVersion) {
+                LOGGER.warn("JWT token version mismatch for {} {}", request.getMethod(), request.getRequestURI());
+                SecurityContextHolder.clearContext();
+                writeUnauthorized(response, "Invalid or expired token");
+                return;
+            }
+
+            UserDetails userDetails = org.springframework.security.core.userdetails.User
+                    .withUsername(user.getEmail())
+                    .password(user.getPassword())
+                    .authorities("ROLE_" + (user.getRole() == null ? "USER" : user.getRole()))
+                    .build();
+
+            UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
+                    userDetails, null, userDetails.getAuthorities());
+            SecurityContextHolder.getContext().setAuthentication(authentication);
+        }
+
         filterChain.doFilter(request, response);
+    }
+
+    private void writeUnauthorized(HttpServletResponse response, String message) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json");
+        response.getWriter().write("{\"message\":\"" + message + "\"}");
     }
 
     private String json(String value) {
