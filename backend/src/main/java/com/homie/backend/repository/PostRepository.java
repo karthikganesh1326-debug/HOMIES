@@ -8,6 +8,7 @@ import java.util.List;
 
 public interface PostRepository extends JpaRepository<Post, Long> {
     List<Post> findAllByOrderByCreatedAtDesc();
+    List<Post> findAllByUser_IdOrderByCreatedAtDesc(Long userId);
     Page<Post> findAllByOrderByCreatedAtDesc(Pageable pageable);
     Page<Post> findByUser_UsernameContainingIgnoreCaseOrderByCreatedAtDesc(String username, Pageable pageable);
     void deleteAllByUser_Id(Long userId);

@@ -10,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 
 @Service
 @RequiredArgsConstructor
@@ -26,6 +28,26 @@ public class PostService {
         User viewer = getUser(email);
         return postRepository.findAllByOrderByCreatedAtDesc().stream()
                 .filter(post -> privacyService.canView(post.getUser(), viewer.getId()))
+                .map(post -> toResponse(post, viewer.getId())).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PostFeedResponse getPostFeed(String email, int page, int size) {
+        User viewer = getUser(email);
+        Page<Post> result = postRepository.findAllByOrderByCreatedAtDesc(PageRequest.of(page, size));
+        List<PostResponse> visible = result.getContent().stream()
+                .filter(post -> privacyService.canView(post.getUser(), viewer.getId()))
+                .map(post -> toResponse(post, viewer.getId())).toList();
+        return new PostFeedResponse(visible, result.getNumber(), result.getSize(), result.hasNext());
+    }
+
+    @Transactional(readOnly = true)
+    public List<PostResponse> getPostsByUser(String email, Long userId) {
+        User viewer = getUser(email);
+        User owner = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        privacyService.requireCanView(owner, viewer.getId());
+        return postRepository.findAllByUser_IdOrderByCreatedAtDesc(userId).stream()
                 .map(post -> toResponse(post, viewer.getId())).toList();
     }
 

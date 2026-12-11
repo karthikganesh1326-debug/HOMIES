@@ -20,6 +20,19 @@ public class PostController {
         return postService.getPosts(authentication.getName());
     }
 
+    @GetMapping("/feed")
+    public PostFeedResponse getPostFeed(@RequestParam(defaultValue = "0") int page,
+                                        @RequestParam(defaultValue = "8") int size,
+                                        Authentication authentication) {
+        if (page < 0) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST, "Page must be zero or greater");
+        return postService.getPostFeed(authentication.getName(), page, Math.min(20, Math.max(1, size)));
+    }
+
+    @GetMapping("/user/{userId}")
+    public List<PostResponse> getPostsByUser(@PathVariable Long userId, Authentication authentication) {
+        return postService.getPostsByUser(authentication.getName(), userId);
+    }
+
     @PostMapping
     public PostResponse createPost(@Valid @RequestBody PostCreateRequest request, Authentication authentication) {
         return postService.createPost(authentication.getName(), request);
