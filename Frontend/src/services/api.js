@@ -1,9 +1,36 @@
 
 const API_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8080").replace(/\/+$/, "");
+const pendingGetRequests = new Map();
 
-export async function apiRequest(endpoint, options = {}) {
-    const { preserveSessionOnUnauthorized = false, ...requestOptions } = options;
+function logAuthDiagnostic(event, details) {
+    try {
+        if (localStorage.getItem("homie:auth-debug") === "true") {
+            console.info("[HOMIE auth debug]", event, details);
+        }
+    } catch {
+        // Diagnostics must never affect an application request.
+    }
+}
+
+export function apiRequest(endpoint, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
     const token = localStorage.getItem("token");
+    if (method === "GET" && !options.signal) {
+        const key = `${token || "anonymous"}:${endpoint}:${Boolean(options.preserveSessionOnUnauthorized)}`;
+        const existing = pendingGetRequests.get(key);
+        if (existing) return existing;
+        const request = performApiRequest(endpoint, options, token);
+        pendingGetRequests.set(key, request);
+        request.finally(() => {
+            if (pendingGetRequests.get(key) === request) pendingGetRequests.delete(key);
+        }).catch(() => {});
+        return request;
+    }
+    return performApiRequest(endpoint, options, token);
+}
+
+async function performApiRequest(endpoint, options, token) {
+    const { preserveSessionOnUnauthorized = false, ...requestOptions } = options;
 
     const response = await fetch(`${API_URL}${endpoint}`, {
         ...requestOptions,
@@ -21,7 +48,19 @@ export async function apiRequest(endpoint, options = {}) {
         : await response.text();
 
     if (!response.ok) {
-        if (response.status === 403 && data?.code === "ACCOUNT_SUSPENDED") {
+        const currentToken = localStorage.getItem("token");
+        const rejectedTokenIsCurrent = token && currentToken === token;
+        if (response.status === 401 || response.status === 403) {
+            logAuthDiagnostic("protected API rejected", {
+                method: requestOptions.method || "GET",
+                endpoint,
+                status: response.status,
+                requestHadToken: Boolean(token),
+                rejectedTokenIsCurrent: Boolean(rejectedTokenIsCurrent),
+                responseCode: typeof data === "object" && data ? data.code || null : null,
+            });
+        }
+        if (response.status === 403 && data?.code === "ACCOUNT_SUSPENDED" && rejectedTokenIsCurrent) {
             localStorage.removeItem("token");
             localStorage.removeItem("username");
             localStorage.removeItem("email");
@@ -29,7 +68,14 @@ export async function apiRequest(endpoint, options = {}) {
             window.dispatchEvent(new Event("homie:auth-changed"));
             window.location.assign("/account-suspended");
         }
-        if (response.status === 401 && !preserveSessionOnUnauthorized) {
+        // An older request can finish after a user has signed in again. Only
+        // invalidate the session when the rejected token is still current;
+        // otherwise a stale 401 (or suspension response) can erase the new JWT.
+        const explicitlyRejectedToken = response.status === 401
+            && typeof data === "object"
+            && data !== null
+            && data.message === "Invalid or expired token";
+        if (explicitlyRejectedToken && !preserveSessionOnUnauthorized && rejectedTokenIsCurrent) {
             localStorage.removeItem("token");
             localStorage.removeItem("username");
             localStorage.removeItem("email");
