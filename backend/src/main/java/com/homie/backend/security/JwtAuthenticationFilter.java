@@ -42,6 +42,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authHeader = request.getHeader("Authorization");
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+            LOGGER.info("JWT auth diagnostic method={} path={} authorizationPresent={} category=missing_bearer_header",
+                    request.getMethod(), diagnosticRoute(request), authHeader != null);
             filterChain.doFilter(request, response);
             return;
         }
@@ -57,8 +59,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
             email = subject.trim();
             tokenVersion = jwtService.extractTokenVersion(token);
+            LOGGER.info("JWT auth diagnostic method={} path={} tokenValidation=success subjectExtraction=success",
+                    request.getMethod(), diagnosticRoute(request));
         } catch (Exception exception) {
-            LOGGER.warn("JWT validation failed for {} {} ({})", request.getMethod(), request.getRequestURI(), exception.getClass().getSimpleName());
+            LOGGER.warn("JWT auth diagnostic method={} path={} tokenValidation=failure category=jwt_validation_failed exceptionType={}",
+                    request.getMethod(), diagnosticRoute(request), exception.getClass().getSimpleName());
             SecurityContextHolder.clearContext();
             writeUnauthorized(response, "Invalid or expired token");
             return;
@@ -70,13 +75,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             // user out in the frontend.
             User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
             if (user == null) {
-                LOGGER.warn("JWT subject has no matching user for {} {}", request.getMethod(), request.getRequestURI());
+                LOGGER.warn("JWT auth diagnostic method={} path={} userLookup=failure category=subject_user_not_found",
+                        request.getMethod(), diagnosticRoute(request));
                 SecurityContextHolder.clearContext();
                 writeUnauthorized(response, "Invalid or expired token");
                 return;
             }
 
             if ("SUSPENDED".equals(user.getAccountStatus())) {
+                LOGGER.warn("JWT auth diagnostic method={} path={} userLookup=success securityContextPopulated=false category=account_suspended",
+                        request.getMethod(), diagnosticRoute(request));
                 response.setStatus(HttpServletResponse.SC_FORBIDDEN);
                 response.setContentType("application/json");
                 response.getWriter().write("{\"code\":\"ACCOUNT_SUSPENDED\",\"message\":\"Your HOMIE account has been suspended\",\"reason\":" +
@@ -86,7 +94,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
 
             if (user.getTokenVersion() != tokenVersion) {
-                LOGGER.warn("JWT token version mismatch for {} {}", request.getMethod(), request.getRequestURI());
+                LOGGER.warn("JWT auth diagnostic method={} path={} userLookup=success securityContextPopulated=false category=token_version_mismatch",
+                        request.getMethod(), diagnosticRoute(request));
                 SecurityContextHolder.clearContext();
                 writeUnauthorized(response, "Invalid or expired token");
                 return;
@@ -103,9 +112,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext().setAuthentication(authentication);
         }
 
+        LOGGER.info("JWT auth diagnostic method={} path={} userLookup=success securityContextPopulated={}",
+                request.getMethod(), diagnosticRoute(request),
+                SecurityContextHolder.getContext().getAuthentication() != null);
+
         filterChain.doFilter(request, response);
     }
 
+    private String diagnosticRoute(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        if ("/api/media/signature".equals(path)) return "/api/media/signature";
+        if (path.matches("/api/reels/user/\\d+")) return "/api/reels/user/{userId}";
+        if ("/api/reels".equals(path)) return "/api/reels";
+        if ("/api/posts".equals(path)) return "/api/posts";
+        if ("/api/users/profile".equals(path)) return "/api/users/profile";
+        if (path.startsWith("/api/follows/")) return "/api/follows/{route}";
+        if (path.startsWith("/api/users/")) return "/api/users/{route}";
+        if (path.startsWith("/api/posts/")) return "/api/posts/{route}";
+        if (path.startsWith("/api/reels/")) return "/api/reels/{route}";
+        return path.startsWith("/api/") ? "/api/{route}" : "/{route}";
+    }
     private void writeUnauthorized(HttpServletResponse response, String message) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json");
